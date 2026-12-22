@@ -39,7 +39,7 @@ def test_stationarity(timeseries):
     print(dfoutput)
 
 # Load Data
-df = pd.read_csv('Stock-Market-Prediction-Using-Time-Series-Analysis-master/Dataset/AAPL.csv', parse_dates=['Date'])
+df = pd.read_csv('AAPL.csv', parse_dates=['Date'])
 print(df.head(3))
 print (df.describe())
 print ("=============================================================")
@@ -64,7 +64,7 @@ df_ts = df_ts.sort_index()
 print(df_ts.index)
 
 # Fill nulls
-df_ts.Close.fillna(method='pad', inplace=True)
+df_ts['Close'] = df_ts['Close'].ffill()
 print(df_ts[df_ts.Close.isnull()])
 print(len(df_ts[df_ts.Close.isnull()]))
 
@@ -160,41 +160,42 @@ plt.title('Partial Autocorrelation Function')
 plt.tight_layout()
 plt.show()
 
-# ARIMA Model
-model=ARIMA(ts_logScale, order=(1,1,1))
+# ARIMA Model on the log prices. With d=1 statsmodels differences internally,
+# so the fitted values come back on the log-price scale (the first one is 0).
+# Trading days have gaps (weekends, holidays), so fit on positions and map back to dates.
+model = ARIMA(ts_logScale.reset_index(drop=True), order=(1, 1, 1))
 results_ARIMA = model.fit()
-plt.plot(ts_LogDiffShifting)
-plt.plot(results_ARIMA.fittedvalues, color='red')
-plt.title('RSS: %.4f'% sum((results_ARIMA.fittedvalues-ts_LogDiffShifting)**2))
+fitted_log = pd.Series(np.asarray(results_ARIMA.fittedvalues), index=ts_logScale.index).iloc[1:]
+
+rmse_log = np.sqrt(mean_squared_error(ts_logScale.iloc[1:], fitted_log))
+plt.plot(ts_logScale, label='Log price')
+plt.plot(fitted_log, color='red', label='ARIMA(1,1,1) fit')
+plt.title('In-sample fit on log scale (RMSE: %.4f)' % rmse_log)
+plt.legend()
 plt.show()
 
-# Predictions
-predicitons_ARIMA_diff=pd.Series(results_ARIMA.fittedvalues, copy=True)
-print(predicitons_ARIMA_diff.head())
-
-predicitons_ARIMA_diff_cumsum=predicitons_ARIMA_diff.cumsum()
-print(predicitons_ARIMA_diff_cumsum.head())
-
-predictions_ARIMA_log=pd.Series(ts_logScale.iloc[0], index=ts_logScale.index)
-predictions_ARIMA_log=predictions_ARIMA_log.add(predicitons_ARIMA_diff_cumsum, fill_value=0)
-print(predictions_ARIMA_log.head())
-
-# Final Prediction Plot
-predicitons_ARIMA=np.exp(predictions_ARIMA_log)
-plt.plot(ts)
-plt.plot(predicitons_ARIMA)
-plt.title('Original vs ARIMA Predictions')
+# Back to prices
+predictions_ARIMA = np.exp(fitted_log)
+rmse = np.sqrt(mean_squared_error(ts.iloc[1:], predictions_ARIMA))
+print('In-sample RMSE (price): %.4f' % rmse)
+plt.plot(ts, label='Actual')
+plt.plot(predictions_ARIMA, color='red', label='ARIMA one-step predictions')
+plt.title('Original vs ARIMA Predictions (RMSE: %.4f)' % rmse)
+plt.legend()
 plt.show()
 
-# Plot prediction with confidence interval
-results_ARIMA.plot_predict(1,len(ts)+120)
+# Forecast the next 120 business days with a 95% confidence interval
+steps = 120
+forecast = results_ARIMA.get_forecast(steps=steps)
+future_index = pd.bdate_range(ts.index[-1], periods=steps + 1)[1:]
+mean = pd.Series(np.exp(np.asarray(forecast.predicted_mean)), index=future_index)
+ci = np.exp(np.asarray(forecast.conf_int(alpha=0.05)))
+plt.plot(ts.iloc[-500:], label='Actual (last 500 days)')
+plt.plot(mean, color='red', label='Forecast')
+plt.fill_between(future_index, ci[:, 0], ci[:, 1], color='red', alpha=0.15, label='95% interval')
+plt.title('ARIMA forecast')
+plt.legend()
 plt.show()
 
-# Forecast future values
-forecast = results_ARIMA.forecast(steps=14)
-print("Forecast for next 14 days:")
-print(np.exp(forecast))
-
-
-
-
+print("Forecast for next 14 business days:")
+print(mean.head(14))
